@@ -1,0 +1,15 @@
+# Ignorar dependências do Node.js
+crm_api/node_modules/
+
+# Ignorar arquivos de log
+*.log
+
+# Ignorar arquivos temporários
+*.tmp
+
+# Ignorar arquivos de ambiente
+.env
+
+# Ignorar pastas de build
+crm_api/dist/
+crm_api/build/

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>CRM Corretor de Imóveis Simples</title>
+<style>
+body { font-family: Arial, sans-serif; background: #f2f4f7; color: #1f2937; }
+.container { max-width: 900px; margin: 0 auto; padding: 16px; }
+h1 { color: #075e54; }
+.panel { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+input, textarea, select { width: 100%; margin-bottom: 8px; padding: 8px; border-radius: 6px; border: 1px solid #d1d5db; }
+.btn { padding: 8px 12px; border-radius: 6px; border: none; cursor: pointer; font-weight: bold; margin-right: 6px; }
+.btn-green { background: #22c55e; color: #fff; }
+.btn-blue { background: #0f766e; color: #fff; }
+.btn-orange { background: #f59e0b; color: #fff; }
+.btn-gray { background: #e5e7eb; color: #374151; }
+.table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+.table th, .table td { border: 1px solid #d1d5db; padding: 8px; }
+.table th { background: #075e54; color: #fff; }
+.status { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.st-enviado { background: #eef6ff; color: #1e40af; }
+.st-interesse { background: #dcfce7; color: #166534; }
+.st-sem { background: #f3f4f6; color: #dc2626; }
+.st-quente { background: #ffedd5; color: #9a3412; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>CRM Corretor de Imóveis Simples</h1>
+<div style="background:#ffe9c0;padding:10px;border-radius:6px;margin-bottom:16px;">
+  <b>Para importar seus leads, clique em "Escolher arquivo" e selecione o arquivo <u>leads_mrv_keila.xlsx</u>.<br>
+  O sistema aceita arquivos .csv e .xlsx.<br>
+  <a href="leads_mrv_keila.xlsx" download style="color:#0f766e;font-weight:bold;">Baixar modelo leads_mrv_keila.xlsx</a></b>
+</div>
+<div class="panel">
+<h2>Painel de Comando</h2>
+<input type="file" id="fileInput" accept=".csv" style="margin-bottom:12px">
+<button class="btn btn-blue" onclick="importarCSV()">Importar CSV</button>
+<button class="btn btn-green" onclick="salvarCSV()">Salvar CSV</button>
+<hr>
+<h3>Lançar novo lead</h3>
+<input id="nome" placeholder="Nome">
+<input id="telefone" placeholder="Telefone">
+<input id="tipo" placeholder="Tipo negócio">
+<select id="prioridade">
+  <option value="normal">Normal</option>
+  <option value="alta">Alta</option>
+  <option value="media">Média</option>
+</select>
+<textarea id="mensagem" placeholder="Mensagem padrão"></textarea>
+<button class="btn btn-orange" onclick="adicionarLead()">Adicionar Lead</button>
+</div>
+<div class="panel">
+<h2>Mensagem Padrão</h2>
+<textarea id="msgPadrao" style="height:80px"></textarea>
+<button class="btn btn-blue" onclick="salvarMsgPadrao()">Salvar Mensagem</button>
+</div>
+<div class="panel">
+ <h2>Leads</h2>
+ <div id="csvHeaderPreview" style="margin-bottom:8px;color:#075e54;font-size:13px"></div>
+ <table class="table" id="leadsTable">
+ <thead>
+ <tr>
+ <th>Nome</th><th>Telefone</th><th>Tipo</th><th>Prioridade</th><th>Mensagem</th><th>Status</th><th>Painel</th>
+ </tr>
+ </thead>
+ <tbody></tbody>
+ </table>
+ </div>
+</div>
+<div class="panel">
+  <h2>Leads do arquivo <span style="color:#0f766e">leads_mrv_keila.csv</span></h2>
+  <div id="tabelaLeadsKeila"></div>
+</div>
+<script>
+let leads = [];
+let msgPadrao = localStorage.getItem('msgPadrao') || '';
+document.getElementById('msgPadrao').value = msgPadrao;
+// Exibir tabela do leads_mrv_keila.csv (exceto coluna K)
+fetch('leads_mrv_keila.csv')
+  .then(resp => resp.text())
+  .then(csv => {
+    const linhas = csv.split(/\r?\n/).filter(l=>l.trim());
+    if(linhas.length < 2) return;
+    const sep = linhas[0].includes(';') ? ';' : ',';
+    let headers = linhas[0].split(sep);
+    // Remove coluna K (última)
+    headers = headers.slice(0, -1);
+    let html = '<table class="table"><thead><tr>';
+    headers.forEach(h => html += `<th>${h.replace(/"/g, '')}</th>`);
+    html += '</tr></thead><tbody>';
+    for(let i=1;i<linhas.length;i++){
+      let cols = linhas[i].split(sep);
+      if(cols.length < headers.length) continue;
+      cols = cols.slice(0, -1); // Remove coluna K
+      html += '<tr>' + cols.map(c => `<td>${c.replace(/"/g, '')}</td>`).join('') + '</tr>';
+    }
+    html += '</tbody></table>';
+    document.getElementById('tabelaLeadsKeila').innerHTML = html;
+  });
+// ...restante do JS do CRM...
+function importarCSV() {
+  const input = document.getElementById('fileInput');
+  if (!input.files.length) { alert('Selecione um arquivo CSV ou Excel.'); return; }
+  const file = input.files[0];
+  if(file.name.endsWith('.xlsx')){
+    // Importa Excel
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, {type:'array'});
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(sheet, {header:1});
+        if(rows.length<2) { alert('Arquivo Excel sem dados.'); return; }
+        const headers = rows[0].map(h=>h.toString().trim().toLowerCase());
+        document.getElementById('csvHeaderPreview').textContent = 'Cabeçalho detectado: ' + headers.join(' | ');
+        // Mapeamento fixo conforme especificado:
+        // A=Prioridade, B=Nome, C=Telefone, D=Whatsapp, E=Tipo de negócio, F=Rating, G=Avaliações, H=Endereço, J=Website
+        leads = [];
+        for(let i=1;i<rows.length;i++){
+          const cols = rows[i];
+          leads.push({
+            prioridade: cols[0] || '',
+            nome: cols[1] || '',
+            telefone: cols[2] || '',
+            whatsapp: cols[3] || '',
+            tipo: cols[4] || '',
+            rating: cols[5] || '',
+            avaliacoes: cols[6] || '',
+            endereco: cols[7] || '',
+            website: cols[9] || '',
+            mensagem: msgPadrao,
+            status: 'pendente'
+          });
+        }
+        renderLeads();
+      } catch(e){ alert('Erro ao ler Excel: '+e.message); }
+    };
+    reader.readAsArrayBuffer(file);
+    return;
+  }
+  // Importa CSV
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const text = e.target.result;
+    let sep = ',';
+    if (text.indexOf(';') > -1 && text.indexOf(',') > -1) {
+      sep = text.split('\n')[0].indexOf(';') > text.split('\n')[0].indexOf(',') ? ';' : ',';
+    } else if (text.indexOf(';') > -1) {
+      sep = ';';
+    }
+    const rows = text.split('\n').filter(r=>r.trim());
+    const headers = rows[0].split(sep).map(h=>h.trim().toLowerCase());
+    document.getElementById('csvHeaderPreview').textContent = 'Cabeçalho detectado: ' + headers.join(' | ');
+    function findHeader(...names) {
+      for (let n of names) {
+        const idx = headers.indexOf(n.toLowerCase());
+        if (idx > -1) return idx;
+      }
+      return -1;
+    }
+    const idxNome = findHeader('nome','name','empresa','contato');
+    const idxTelefone = findHeader('telefone','telefone_whatsapp','phone','celular');
+    if(idxNome === -1 || idxTelefone === -1) {
+      alert('Não foi possível encontrar os campos essenciais: nome e telefone. Cabeçalho detectado: ' + headers.join(' | '));
+      return;
+    }
+    leads = [];
+    for(let i=1;i<rows.length;i++){
+      const cols = rows[i].split(sep);
+      // Remove coluna K se existir
+      if(cols.length>10) cols.splice(10,1);
+      leads.push({
+        nome: cols[idxNome] || '',
+        telefone: cols[idxTelefone] || '',
+        tipo: cols[findHeader('tipo_negocio','tipo','negocio','categoria')] || '',
+        prioridade: cols[findHeader('prioridade','priority')] || 'normal',
+        mensagem: cols[findHeader('mensagem_whatsapp','mensagem','msg','message')] || msgPadrao,
+        status: 'pendente'
+      });
+    }
+    renderLeads();
+  };
+  reader.readAsText(file);
+}
+function salvarCSV() {
+  let csv = 'prioridade,nome,telefone,tipo_negocio,mensagem_whatsapp,status\n';
+  leads.forEach(l => {
+    csv += [l.prioridade,l.nome,l.telefone,l.tipo,l.mensagem.replace(/\n/g,' '),l.status].join(',')+'\n';
+  });
+  const blob = new Blob([csv], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'leads_crm.csv';
+  a.click();
+}
+function adicionarLead() {
+  const nome = document.getElementById('nome').value.trim();
+  const telefone = document.getElementById('telefone').value.trim();
+  const tipo = document.getElementById('tipo').value.trim();
+  const prioridade = document.getElementById('prioridade').value;
+  const mensagem = document.getElementById('mensagem').value.trim() || msgPadrao;
+  if (!nome || !telefone) { alert('Nome e telefone são obrigatórios.'); return; }
+  leads.unshift({nome,telefone,tipo,prioridade,mensagem,status:'pendente'});
+  renderLeads();
+  document.getElementById('nome').value = '';
+  document.getElementById('telefone').value = '';
+  document.getElementById('tipo').value = '';
+  document.getElementById('mensagem').value = '';
+}
+function salvarMsgPadrao() {
+  msgPadrao = document.getElementById('msgPadrao').value;
+  localStorage.setItem('msgPadrao', msgPadrao);
+  alert('Mensagem padrão salva!');
+}
+function renderLeads() {
+  const tbody = document.querySelector('#leadsTable tbody');
+  tbody.innerHTML = '';
+  leads.forEach((l,idx) => {
+    let statusClass = '';
+    if(l.status==='enviado') statusClass='st-enviado';
+    else if(l.status==='interesse') statusClass='st-interesse';
+    else if(l.status==='sem') statusClass='st-sem';
+    else if(l.status==='quente') statusClass='st-quente';
+    tbody.innerHTML += `<tr>
+      <td>${l.nome}</td>
+      <td>${l.telefone}</td>
+      <td>${l.tipo}</td>
+      <td>${l.prioridade}</td>
+      <td>${l.mensagem}</td>
+      <td><span class="status ${statusClass}">${l.status}</span></td>
+      <td>
+        <button class="btn btn-blue" onclick="setStatus(${idx},'enviado')">Enviado</button>
+        <button class="btn btn-green" onclick="setStatus(${idx},'interesse')">Tem interesse</button>
+        <button class="btn btn-gray" onclick="setStatus(${idx},'sem')">Não tem interesse</button>
+        <button class="btn btn-orange" onclick="setStatus(${idx},'quente')">Lead quente</button>
+      </td>
+    </tr>`;
+  });
+}
+function setStatus(idx, status) {
+  leads[idx].status = status;
+  renderLeads();
+}
+</script>
+</body>
+</html>

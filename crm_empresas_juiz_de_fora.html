@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <title>CRM Empresas Juiz de Fora</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f7f7f7; margin: 0; padding: 0; }
+    .container { max-width: 1200px; margin: 30px auto; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px #ccc; padding: 24px; }
+    h1 { text-align: center; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+    .controls input, .controls select { padding: 6px; border-radius: 4px; border: 1px solid #ccc; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border: 1px solid #ddd; padding: 8px; }
+    th { background: #eee; }
+    tr:nth-child(even) { background: #f9f9f9; }
+    .status { font-weight: bold; }
+    .obs { width: 100%; }
+    .btn { padding: 6px 12px; border-radius: 4px; border: none; background: #1976d2; color: #fff; cursor: pointer; }
+    .btn:hover { background: #1565c0; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>CRM Empresas Juiz de Fora</h1>
+  <div style="background:#ffe9c0;padding:12px;border-radius:6px;margin-bottom:16px;">
+    <b>Para visualizar as empresas, clique em "Escolher arquivo" e selecione o arquivo <u>empresas_juiz_de_fora_ampliado_20260315_114940.csv</u>.<br>
+    O carregamento automático não funciona ao abrir o HTML diretamente no navegador.</b>
+  </div>
+  <div class="controls">
+    <input type="file" id="csvFile" accept=".csv" />
+    <input type="text" id="search" placeholder="Buscar nome, endereço ou telefone..." />
+    <select id="statusFilter">
+      <option value="">Todos os status</option>
+      <option value="novo">Novo</option>
+      <option value="contatado">Contatado</option>
+      <option value="sem_resposta">Sem resposta</option>
+      <option value="negociando">Negociando</option>
+      <option value="fechado">Fechado</option>
+    </select>
+    <button class="btn" onclick="exportarCSV()">Exportar CRM</button>
+  </div>
+  <table id="empresasTable">
+    <thead>
+      <tr>
+        <th>Nome</th>
+        <th>Endereço</th>
+        <th>Telefone</th>
+        <th>Tipo</th>
+        <th>Status</th>
+        <th>Observação</th>
+        <th>Google Maps</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+<script>
+let empresas = [];
+let crmData = {};
+  if (!file) return;
+
+carregarCRM();
+let empresas = [];
+let crmData = {};
+
+function parseCSV(text) {
+  const lines = text.split('\n').filter(l => l.trim());
+  const header = lines[0].split(',');
+  return lines.slice(1).map(line => {
+    const cols = line.match(/("[^"]*"|[^,]*)/g).map(c => c.replace(/^"|"$/g, ''));
+    let obj = {};
+    header.forEach((h, i) => obj[h.trim()] = cols[i] || '');
+    return obj;
+  });
+}
+
+function renderTable() {
+  const tbody = document.querySelector('#empresasTable tbody');
+  tbody.innerHTML = '';
+  const search = document.getElementById('search').value.toLowerCase();
+  const statusFilter = document.getElementById('statusFilter').value;
+  empresas.forEach(emp => {
+    const nome = emp.nome || '';
+    const endereco = emp.endereco || '';
+    const telefone = emp.telefone || '';
+    const tipo = emp.tipo_principal_descricao || emp.tipo_principal || '';
+    const maps = emp.google_maps_url || '';
+    const id = emp.place_id || '';
+    const status = crmData[id]?.status || 'novo';
+    const obs = crmData[id]?.obs || '';
+    if (
+      (!search || nome.toLowerCase().includes(search) || endereco.toLowerCase().includes(search) || telefone.toLowerCase().includes(search)) &&
+      (!statusFilter || status === statusFilter)
+    ) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${nome}</td>
+        <td>${endereco}</td>
+        <td>${telefone}</td>
+        <td>${tipo}</td>
+        <td>
+          <select class="status" onchange="setStatus('${id}', this.value)">
+            <option value="novo" ${status==='novo'?'selected':''}>Novo</option>
+            <option value="contatado" ${status==='contatado'?'selected':''}>Contatado</option>
+            <option value="sem_resposta" ${status==='sem_resposta'?'selected':''}>Sem resposta</option>
+            <option value="negociando" ${status==='negociando'?'selected':''}>Negociando</option>
+            <option value="fechado" ${status==='fechado'?'selected':''}>Fechado</option>
+          </select>
+        </td>
+        <td><input class="obs" type="text" value="${obs}" onchange="setObs('${id}', this.value)" /></td>
+        <td><a href="${maps}" target="_blank">Mapa</a></td>
+      `;
+      tbody.appendChild(tr);
+    }
+  });
+}
+
+function setStatus(id, status) {
+  crmData[id] = crmData[id] || {};
+  crmData[id].status = status;
+  salvarCRM();
+  renderTable();
+}
+function setObs(id, obs) {
+  crmData[id] = crmData[id] || {};
+  crmData[id].obs = obs;
+  salvarCRM();
+}
+function salvarCRM() {
+  localStorage.setItem('crm_empresas_jf', JSON.stringify(crmData));
+}
+function carregarCRM() {
+  const data = localStorage.getItem('crm_empresas_jf');
+  if (data) crmData = JSON.parse(data);
+}
+function exportarCSV() {
+  let csv = 'place_id,nome,endereco,telefone,tipo_principal_descricao,status,obs\n';
+  empresas.forEach(emp => {
+    const id = emp.place_id || '';
+    const status = crmData[id]?.status || 'novo';
+    const obs = crmData[id]?.obs || '';
+    csv += `${id},"${emp.nome}","${emp.endereco}","${emp.telefone}","${emp.tipo_principal_descricao}",${status},"${obs}"\n`;
+  });
+  const blob = new Blob([csv], {type: 'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'crm_empresas_jf_export.csv';
+  a.click();
+}
+
+// Importação manual obrigatória
+document.getElementById('csvFile').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    empresas = parseCSV(evt.target.result);
+    renderTable();
+  };
+  reader.readAsText(file);
+});
+
+</html>
+
+
+carregarCRM();
+carregarCSVLocal();

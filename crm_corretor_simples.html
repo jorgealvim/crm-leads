@@ -31,6 +31,11 @@ input, textarea, select { width: 100%; margin-bottom: 8px; padding: 8px; border-
    color: #22c55e;
    font-size: 18px;
    vertical-align: middle;
+  cursor: pointer;
+ }
+ .btn-red {
+  background: #ef4444;
+  color: #fff;
  }
 </style>
 </head>
@@ -84,57 +89,93 @@ input, textarea, select { width: 100%; margin-bottom: 8px; padding: 8px; border-
 </div>
 </div>
 <script>
-let leads = [];
+
 let msgPadrao = localStorage.getItem('msgPadrao') || '';
 document.getElementById('msgPadrao').value = msgPadrao;
 
-// Exibir cada lead do leads_mrv_keila.csv em box separado com sombra e botões de ação funcionais
-fetch('leads_mrv_keila.csv')
-  .then(resp => resp.text())
-  .then(csv => {
-    const linhas = csv.split(/\r?\n/).filter(l=>l.trim());
-    if(linhas.length < 2) return;
-    const sep = linhas[0].includes(';') ? ';' : ',';
-    let headers = linhas[0].split(sep);
-    headers = headers.slice(0, -1);
-    let html = '';
-    for(let i=1;i<linhas.length;i++){
-      let cols = linhas[i].split(sep);
-      if(cols.length < 9) continue;
-      while(cols.length < headers.length) cols.push('');
-      cols = cols.slice(0, headers.length);
-      html += `<div class="lead-card" id="leadCard${i}">
-        <div class="lead-info">
-          <div><b>Prioridade:</b> ${(cols[0]||'').replace(/"/g, '')}</div>
-          <div><b>Nome:</b> ${(cols[1]||'').replace(/"/g, '')}</div>
-          <div><b>Telefone:</b> ${(cols[2]||'').replace(/"/g, '')}</div>
-          <div><b>Whatsapp:</b> ${(cols[3]||'').replace(/"/g, '')}</div>
-          <div><b>Tipo:</b> ${(cols[4]||'').replace(/"/g, '')}</div>
-          <div><b>Rating:</b> ${(cols[5]||'').replace(/"/g, '')}</div>
-          <div><b>Avaliações:</b> ${(cols[6]||'').replace(/"/g, '')}</div>
-          <div><b>Endereço:</b> ${(cols[7]||'').replace(/"/g, '')}</div>
-          <div><b>Website:</b> <a href="${(cols[8]||'').replace(/"/g, '')}" target="_blank">${(cols[8]||'').replace(/"/g, '')}</a></div>
-        </div>
-        <div class="lead-actions">
-          <button class="btn btn-orange" id="btn-quente-${i}" onclick="setLeadStatus(${i},'quente', this)">Lead quente</button>
-          <span id="check-quente-${i}" class="checked" style="display:none;">✔️</span>
-          <button class="btn btn-blue" id="btn-enviada-${i}" onclick="setLeadStatus(${i},'enviada', this)">Enviada mensagem</button>
-          <span id="check-enviada-${i}" class="checked" style="display:none;">✔️</span>
-          <button class="btn btn-gray" id="btn-nao_enviada-${i}" onclick="setLeadStatus(${i},'nao_enviada', this)">Mensagem não enviada</button>
-          <span id="check-nao_enviada-${i}" class="checked" style="display:none;">✔️</span>
-          <button class="btn btn-green" onclick="enviarWhats('${(cols[3]||'').replace(/\D/g, '')}'); marcarWhats(${i});">Enviar por WhatsApp</button>
-          <span id="check-whats-${i}" class="checked" style="display:none;">✔️</span>
-          <button class="btn btn-blue" id="btn-respondeu-${i}" onclick="setLeadStatus(${i},'respondeu', this)">Cliente respondeu</button>
-          <span id="check-respondeu-${i}" class="checked" style="display:none;">✔️</span>
-        </div>
-        <div id="leadStatus${i}" style="margin-top:6px;font-size:13px;"></div>
-      </div>`;
-    }
-    document.getElementById('tabelaLeadsKeila').innerHTML = html;
-  });
+// Função para buscar e exibir leads da API
+async function carregarLeadsAPI() {
+  const resp = await fetch('http://localhost:3001/leads');
+  const leads = await resp.json();
+  let html = '';
+  for (let i = 0; i < leads.length; i++) {
+    const l = leads[i];
+    html += `<div class="lead-card" id="leadCard${i}">
+      <div class="lead-info">
+        <div><b>Prioridade:</b> ${l.prioridade||''}</div>
+        <div><b>Nome:</b> ${l.nome||''}</div>
+        <div><b>Telefone:</b> ${l.telefone||''}</div>
+        <div><b>Whatsapp:</b> ${l.whatsapp||''}</div>
+        <div><b>Tipo:</b> ${l.tipo||''}</div>
+        <div><b>Rating:</b> ${l.rating||''}</div>
+        <div><b>Avaliações:</b> ${l.avaliacoes||''}</div>
+        <div><b>Endereço:</b> ${l.endereco||''}</div>
+        <div><b>Website:</b> <a href="${l.website||''}" target="_blank">${l.website||''}</a></div>
+      </div>
+      <div class="lead-actions">
+        <button class="btn btn-orange" id="btn-quente-${i}" onclick="setLeadStatusAPI(${i},${l.id},'quente', this)">Lead quente</button>
+        <span id="check-quente-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'quente')">✔️</span>
+        <button class="btn btn-blue" id="btn-enviada-${i}" onclick="setLeadStatusAPI(${i},${l.id},'enviada', this)">Enviada mensagem</button>
+        <span id="check-enviada-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'enviada')">✔️</span>
+        <button class="btn btn-gray" id="btn-nao_enviada-${i}" onclick="setLeadStatusAPI(${i},${l.id},'nao_enviada', this)">Mensagem não enviada</button>
+        <span id="check-nao_enviada-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'nao_enviada')">✔️</span>
+        <button class="btn btn-green" onclick="enviarWhats('${(l.whatsapp||'').replace(/\D/g, '')}'); marcarWhatsAPI(${i},${l.id});">Enviar por WhatsApp</button>
+        <span id="check-whats-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'whats')">✔️</span>
+        <button class="btn btn-blue" id="btn-respondeu-${i}" onclick="setLeadStatusAPI(${i},${l.id},'respondeu', this)">Cliente respondeu</button>
+        <span id="check-respondeu-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'respondeu')">✔️</span>
+        <button class="btn btn-blue" id="btn-agendou-${i}" onclick="setLeadStatusAPI(${i},${l.id},'agendou', this)">Agendou visita</button>
+        <span id="check-agendou-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'agendou')">✔️</span>
+        <button class="btn btn-blue" id="btn-proposta-${i}" onclick="setLeadStatusAPI(${i},${l.id},'proposta', this)">Ofereceu proposta</button>
+        <span id="check-proposta-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'proposta')">✔️</span>
+        <button class="btn btn-blue" id="btn-documentos-${i}" onclick="setLeadStatusAPI(${i},${l.id},'documentos', this)">Enviou documentos</button>
+        <span id="check-documentos-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'documentos')">✔️</span>
+        <button class="btn btn-blue" id="btn-aprovado-${i}" onclick="setLeadStatusAPI(${i},${l.id},'aprovado', this)">Aprovado</button>
+        <span id="check-aprovado-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'aprovado')">✔️</span>
+        <button class="btn btn-blue" id="btn-contrato-${i}" onclick="setLeadStatusAPI(${i},${l.id},'contrato', this)">Assinar contrato</button>
+        <span id="check-contrato-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'contrato')">✔️</span>
+        <button class="btn btn-blue" id="btn-escritura-${i}" onclick="setLeadStatusAPI(${i},${l.id},'escritura', this)">Assinar escritura</button>
+        <span id="check-escritura-${i}" class="checked" style="display:none;" onclick="removerCheck(${i},'escritura')">✔️</span>
+        <button class="btn btn-red" onclick="limparMarcacoesAPI(${i},${l.id})">Limpar marcações</button>
+      </div>
+      <div id="leadStatus${i}" style="margin-top:6px;font-size:13px;"></div>
+      <div id="leadLog${i}" style="margin-top:8px;font-size:12px;color:#666;"></div>
+      <button class="btn btn-green" style="margin-top:8px;" onclick="salvarLeadAPI(${i},${l.id})">Salvar</button>
+    </div>`;
+  }
+  document.getElementById('tabelaLeadsKeila').innerHTML = html;
+  // Carregar logs de ações para cada lead
+  for (let i = 0; i < leads.length; i++) {
+    carregarAcoesLead(i, leads[i].id);
+  }
+}
 
-// Função para atualizar status visual do lead
-function setLeadStatus(idx, status, btn) {
+carregarLeadsAPI();
+
+// Função para buscar histórico de ações de um lead
+async function carregarAcoesLead(idx, lead_id) {
+  const resp = await fetch('http://localhost:3001/lead_acoes/' + lead_id);
+  const acoes = await resp.json();
+  const logDiv = document.getElementById('leadLog'+idx);
+  if (logDiv) {
+    logDiv.innerHTML = '';
+    acoes.forEach(a => {
+      logDiv.innerHTML += `<div>${a.data_hora} - ${a.acao}</div>`;
+    });
+  }
+}
+
+// Função para registrar ação no backend
+async function registrarAcao(lead_id, acao) {
+  const data_hora = new Date().toLocaleString('pt-BR');
+  await fetch('http://localhost:3001/lead_acoes', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({lead_id, acao, data_hora})
+  });
+}
+
+// Função para atualizar status visual do lead e registrar ação
+async function setLeadStatusAPI(idx, lead_id, status, btn) {
   const statusDiv = document.getElementById('leadStatus'+idx);
   let texto = '';
   let cor = '';
@@ -143,6 +184,12 @@ function setLeadStatus(idx, status, btn) {
     case 'enviada': texto = 'Mensagem enviada'; cor = '#eef6ff'; break;
     case 'nao_enviada': texto = 'Mensagem não enviada'; cor = '#f3f4f6'; break;
     case 'respondeu': texto = 'Cliente respondeu'; cor = '#dcfce7'; break;
+    case 'agendou': texto = 'Agendou visita'; cor = '#f0f9ff'; break;
+    case 'proposta': texto = 'Ofereceu proposta'; cor = '#fef9c3'; break;
+    case 'documentos': texto = 'Enviou documentos'; cor = '#e0e7ff'; break;
+    case 'aprovado': texto = 'Aprovado'; cor = '#bbf7d0'; break;
+    case 'contrato': texto = 'Assinar contrato'; cor = '#f3e8ff'; break;
+    case 'escritura': texto = 'Assinar escritura'; cor = '#f1f5f9'; break;
     default: texto = status; cor = '#e5e7eb';
   }
   if(statusDiv) {
@@ -154,20 +201,107 @@ function setLeadStatus(idx, status, btn) {
     statusDiv.style.color = '#222';
     statusDiv.style.fontWeight = 'bold';
   }
-  // Esconde todos os checks desse lead
-  ['quente','enviada','nao_enviada','respondeu'].forEach(s=>{
+  if(status && document.getElementById('check-'+status+'-'+idx)) {
+    document.getElementById('check-'+status+'-'+idx).style.display = 'inline';
+  }
+  await registrarAcao(lead_id, texto);
+  carregarAcoesLead(idx, lead_id);
+}
+
+async function marcarWhatsAPI(idx, lead_id) {
+  const check = document.getElementById('check-whats-'+idx);
+  if(check) check.style.display = 'inline';
+  await registrarAcao(lead_id, 'Enviar por WhatsApp');
+  carregarAcoesLead(idx, lead_id);
+}
+
+async function limparMarcacoesAPI(idx, lead_id) {
+  // Não há endpoint para limpar ações, apenas limpa visualmente
+  ['quente','enviada','nao_enviada','respondeu','whats','agendou','proposta','documentos','aprovado','contrato','escritura'].forEach(s=>{
     const check = document.getElementById('check-'+s+'-'+idx);
     if(check) check.style.display = 'none';
   });
+  const logDiv = document.getElementById('leadLog'+idx);
+  if(logDiv) logDiv.innerHTML = '';
+  const statusDiv = document.getElementById('leadStatus'+idx);
+  if(statusDiv) statusDiv.textContent = '';
+  // Opcional: poderia criar endpoint para deletar ações do lead
+}
+
+async function salvarLeadAPI(idx, lead_id) {
+  alert('Alterações do lead ' + (idx+1) + ' salvas no banco!');
+  await registrarAcao(lead_id, 'Salvou alterações');
+  carregarAcoesLead(idx, lead_id);
+}
+
+// Função para atualizar status visual do lead
+function setLeadStatus(idx, status, btn) {
+  const statusDiv = document.getElementById('leadStatus'+idx);
+  let texto = '';
+  let cor = '';
+  switch(status) {
+    case 'quente': texto = 'Lead quente'; cor = '#ffedd5'; break;
+    case 'enviada': texto = 'Mensagem enviada'; cor = '#eef6ff'; break;
+    case 'nao_enviada': texto = 'Mensagem não enviada'; cor = '#f3f4f6'; break;
+    case 'respondeu': texto = 'Cliente respondeu'; cor = '#dcfce7'; break;
+    case 'agendou': texto = 'Agendou visita'; cor = '#f0f9ff'; break;
+    case 'proposta': texto = 'Ofereceu proposta'; cor = '#fef9c3'; break;
+    case 'documentos': texto = 'Enviou documentos'; cor = '#e0e7ff'; break;
+    case 'aprovado': texto = 'Aprovado'; cor = '#bbf7d0'; break;
+    case 'contrato': texto = 'Assinar contrato'; cor = '#f3e8ff'; break;
+    case 'escritura': texto = 'Assinar escritura'; cor = '#f1f5f9'; break;
+    default: texto = status; cor = '#e5e7eb';
+  }
+  if(statusDiv) {
+    statusDiv.textContent = texto;
+    statusDiv.style.background = cor;
+    statusDiv.style.padding = '4px 10px';
+    statusDiv.style.borderRadius = '8px';
+    statusDiv.style.display = 'inline-block';
+    statusDiv.style.color = '#222';
+    statusDiv.style.fontWeight = 'bold';
+  }
   // Mostra o check do botão clicado
   if(status && document.getElementById('check-'+status+'-'+idx)) {
     document.getElementById('check-'+status+'-'+idx).style.display = 'inline';
   }
+  // Log de ação
+  const logDiv = document.getElementById('leadLog'+idx);
+  if(logDiv) {
+    const data = new Date();
+    const dataStr = data.toLocaleString('pt-BR');
+    logDiv.innerHTML += `<div>${dataStr} - ${texto}</div>`;
+  }
+}
+function limparMarcacoes(idx) {
+  // Esconde todos os checks desse lead
+  ['quente','enviada','nao_enviada','respondeu','whats','agendou','proposta','documentos','aprovado','contrato','escritura'].forEach(s=>{
+    const check = document.getElementById('check-'+s+'-'+idx);
+    if(check) check.style.display = 'none';
+  });
+  // Limpa o log
+  const logDiv = document.getElementById('leadLog'+idx);
+  if(logDiv) logDiv.innerHTML = '';
+  // Limpa status
+  const statusDiv = document.getElementById('leadStatus'+idx);
+  if(statusDiv) statusDiv.textContent = '';
 }
 
 function marcarWhats(idx) {
   const check = document.getElementById('check-whats-'+idx);
   if(check) check.style.display = 'inline';
+  // Log de ação
+  const logDiv = document.getElementById('leadLog'+idx);
+  if(logDiv) {
+    const data = new Date();
+    const dataStr = data.toLocaleString('pt-BR');
+    logDiv.innerHTML += `<div>${dataStr} - Enviar por WhatsApp</div>`;
+  }
+}
+
+function removerCheck(idx, status) {
+  const check = document.getElementById('check-'+status+'-'+idx);
+  if(check) check.style.display = 'none';
 }
 
 // Função para abrir WhatsApp
