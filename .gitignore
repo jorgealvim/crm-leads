@@ -1,0 +1,9 @@
+vendor/
+composer.phar
+composer-setup.php
+temp_crm.csv
+dashboard/
+xampp/
+img/
+webalizer/
+*.log
