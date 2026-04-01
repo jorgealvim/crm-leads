@@ -1,414 +1,341 @@
+<?php
+error_reporting(E_ALL);
+ini_set('display_errors', 1);
+
+$conn = new mysqli('localhost', 'root', '', 'crm_empresas');
+if ($conn->connect_error) {
+    die("<h2 style='color:red'>Erro de conexao: " . htmlspecialchars($conn->connect_error) . "</h2>");
+}
+$conn->set_charset('utf8mb4');
+
+// Metadados extras por lead (email, etapa, follow-up)
+$conn->query("CREATE TABLE IF NOT EXISTS leads_meta (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    lead_id VARCHAR(255) NOT NULL,
+    lead_nome VARCHAR(255) NOT NULL,
+    email_lead VARCHAR(255) NULL,
+    etapa VARCHAR(40) NOT NULL DEFAULT 'Novo',
+    proximo_contato DATETIME NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_lead_id (lead_id)
+)");
+
+$etapasValidas = ['Novo', 'Contatado', 'Proposta', 'Fechado', 'Perdido'];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['atualizar_etapa'])) {
+    $leadId = isset($_POST['lead_id']) ? trim($_POST['lead_id']) : '';
+    $leadNome = isset($_POST['lead_nome']) ? trim($_POST['lead_nome']) : '';
+    $etapa = isset($_POST['etapa']) ? trim($_POST['etapa']) : 'Novo';
+    if (!in_array($etapa, $etapasValidas, true)) {
+        $etapa = 'Novo';
+    }
+
+    $stmt = $conn->prepare("INSERT INTO leads_meta (lead_id, lead_nome, etapa) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE lead_nome = VALUES(lead_nome), etapa = VALUES(etapa)");
+    if ($stmt) {
+        $stmt->bind_param('sss', $leadId, $leadNome, $etapa);
+        $stmt->execute();
+        $stmt->close();
+    }
+    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH'])) {
+        echo 'OK';
+        exit;
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['salvar_followup'])) {
+    $leadId = isset($_POST['lead_id']) ? trim($_POST['lead_id']) : '';
+    $leadNome = isset($_POST['lead_nome']) ? trim($_POST['lead_nome']) : '';
+    $proximoContato = isset($_POST['proximo_contato']) && $_POST['proximo_contato'] !== '' ? $_POST['proximo_contato'] : null;
+
+    $stmt = $conn->prepare("INSERT INTO leads_meta (lead_id, lead_nome, proximo_contato) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE lead_nome = VALUES(lead_nome), proximo_contato = VALUES(proximo_contato)");
+    if ($stmt) {
+        $stmt->bind_param('sss', $leadId, $leadNome, $proximoContato);
+        $stmt->execute();
+        $stmt->close();
+    }
+}
+
+$busca = isset($_GET['busca']) ? trim($_GET['busca']) : '';
+$filtroTipo = isset($_GET['tipo']) ? trim($_GET['tipo']) : '';
+$filtroStatus = isset($_GET['status']) ? trim($_GET['status']) : '';
+$filtroEtapa = isset($_GET['etapa']) ? trim($_GET['etapa']) : '';
+$filtroFollowup = isset($_GET['followup']) ? trim($_GET['followup']) : '';
+$exportar = isset($_GET['exportar']) && $_GET['exportar'] === '1';
+
+$where = [];
+
+if ($busca !== '') {
+    $esc = $conn->real_escape_string($busca);
+    $where[] = "(e.place_id LIKE '%$esc%' OR e.nome LIKE '%$esc%' OR e.endereco LIKE '%$esc%' OR e.telefone LIKE '%$esc%' OR e.website LIKE '%$esc%' OR m.email_lead LIKE '%$esc%')";
+}
+if ($filtroTipo !== '') {
+    $esc = $conn->real_escape_string($filtroTipo);
+    $where[] = "e.tipo_principal = '$esc'";
+}
+if ($filtroStatus !== '') {
+    $esc = $conn->real_escape_string($filtroStatus);
+    $where[] = "e.status_negocio = '$esc'";
+}
+if ($filtroEtapa !== '') {
+    $esc = $conn->real_escape_string($filtroEtapa);
+    $where[] = "COALESCE(m.etapa, 'Novo') = '$esc'";
+}
+if ($filtroFollowup === 'hoje') {
+    $where[] = "DATE(m.proximo_contato) = CURDATE()";
+}
+if ($filtroFollowup === 'atrasado') {
+    $where[] = "m.proximo_contato IS NOT NULL AND m.proximo_contato < NOW()";
+}
+
+$whereSql = count($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+$sqlDados = "SELECT e.place_id, e.nome, e.endereco, e.telefone, e.telefone_internacional, e.website, e.rating, e.total_avaliacoes,
+                    e.status_negocio, e.tipo_principal, e.google_maps_url, e.latitude, e.longitude,
+                    COALESCE(m.email_lead, '') AS email_lead,
+                    COALESCE(m.etapa, 'Novo') AS etapa,
+                    m.proximo_contato
+             FROM empresas_deduplicadas e
+             LEFT JOIN leads_meta m ON m.lead_id = e.place_id
+             $whereSql
+             ORDER BY e.nome ASC";
+
+$result = $conn->query($sqlDados);
+if (!$result) {
+    die("<h2 style='color:red'>Erro na consulta: " . htmlspecialchars($conn->error) . "</h2>");
+}
+
+$rows = [];
+while ($r = $result->fetch_assoc()) {
+    $rows[] = $r;
+}
+
+if ($exportar) {
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=crm_filtrado.csv');
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['place_id', 'nome', 'endereco', 'telefone', 'website', 'email_lead', 'etapa', 'proximo_contato', 'tipo_principal', 'status_negocio']);
+    foreach ($rows as $r) {
+        fputcsv($out, [
+            $r['place_id'], $r['nome'], $r['endereco'], $r['telefone'], $r['website'], $r['email_lead'], $r['etapa'], $r['proximo_contato'], $r['tipo_principal'], $r['status_negocio']
+        ]);
+    }
+    fclose($out);
+    exit;
+}
+
+$totalLeads = count($rows);
+$totaisEtapa = ['Novo' => 0, 'Contatado' => 0, 'Proposta' => 0, 'Fechado' => 0, 'Perdido' => 0];
+$followupHoje = 0;
+$followupAtrasado = 0;
+$kanban = ['Novo' => [], 'Contatado' => [], 'Proposta' => [], 'Fechado' => [], 'Perdido' => []];
+
+foreach ($rows as $r) {
+    $e = $r['etapa'];
+    if (!isset($totaisEtapa[$e])) {
+        $e = 'Novo';
+    }
+    $totaisEtapa[$e]++;
+    $kanban[$e][] = $r;
+
+    if (!empty($r['proximo_contato'])) {
+        if (substr($r['proximo_contato'], 0, 10) === date('Y-m-d')) {
+            $followupHoje++;
+        }
+        if (strtotime($r['proximo_contato']) < time()) {
+            $followupAtrasado++;
+        }
+    }
+}
+
+$tipos = [];
+$statuses = [];
+$qr = $conn->query("SELECT DISTINCT tipo_principal FROM empresas_deduplicadas WHERE tipo_principal IS NOT NULL AND tipo_principal <> '' ORDER BY tipo_principal");
+while ($qr && $d = $qr->fetch_assoc()) { $tipos[] = $d['tipo_principal']; }
+$qs = $conn->query("SELECT DISTINCT status_negocio FROM empresas_deduplicadas WHERE status_negocio IS NOT NULL AND status_negocio <> '' ORDER BY status_negocio");
+while ($qs && $d = $qs->fetch_assoc()) { $statuses[] = $d['status_negocio']; }
+
+$relatorio = [];
+$qrLog = $conn->query("SELECT data_log AS dia, COUNT(*) AS total FROM lead_logs GROUP BY data_log ORDER BY data_log DESC LIMIT 7");
+while ($qrLog && $d = $qrLog->fetch_assoc()) { $relatorio[] = $d; }
+
+function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+?>
 <!DOCTYPE html>
 <html lang="pt-br">
 <head>
     <meta charset="UTF-8">
-    <title>CRM de Leads - Keila Corrêa Corretora de Imóveis</title>
+    <title>CRM Empresas</title>
     <style>
-        body {
-            font-family: Arial, Helvetica, sans-serif;
-            background: #f4f6f8;
-            margin: 0;
-            padding: 0;
-        }
-        .container {
-            max-width: 1200px;
-            margin: 40px auto;
-            background: #fff;
-            border-radius: 10px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-            padding: 32px 24px;
-        }
-        h1 {
-            text-align: center;
-            color: #2d3e50;
-            margin-bottom: 32px;
-        }
-        .search-panel {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            margin-bottom: 24px;
-            gap: 10px;
-        }
-        .search-panel input[type="text"] {
-            padding: 8px 12px;
-            border: 1.5px solid #b0bec5;
-            border-radius: 5px;
-            font-size: 1rem;
-            width: 300px;
-        }
-        .search-panel button {
-            padding: 8px 18px;
-            background: #2d3e50;
-            color: #fff;
-            border: none;
-            border-radius: 5px;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-        .search-panel button:hover {
-            background: #1a232e;
-        }
-        .scroll-table {
-            overflow-x: auto;
-            overflow-y: auto;
-            width: 100%;
-            max-height: 65vh;
-            min-height: 80px;
-            margin-bottom: 18px;
-            box-sizing: border-box;
-        }
-        table {
-            border-collapse: separate;
-            border-spacing: 0;
-            background: #fff;
-            border: 2px solid #2d3e50;
-            width: 100%;
-            min-width: 900px;
-        }
-        th, td {
-            padding: 10px 8px;
-            border: 1.5px solid #b0bec5;
-            text-align: left;
-            white-space: nowrap;
-            max-width: 400px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        th {
-            background: #2d3e50;
-            color: #fff;
-            position: sticky;
-            top: 0;
-            z-index: 2;
-        }
-        tr:nth-child(even) {
-            background: #f7f9fa;
-        }
-        tr:hover {
-            background: #e3f2fd;
-        }
-        @media (max-width: 800px) {
-            .container { padding: 10px; }
-            .scroll-table { padding: 0; }
-            table, thead, tbody, th, td, tr { display: block; }
-            th { position: static; }
-            tr { margin-bottom: 15px; }
-            td { border: none; position: relative; padding-left: 50%; }
-            td:before {
-                position: absolute;
-                left: 10px;
-                top: 10px;
-                white-space: nowrap;
-                font-weight: bold;
-                color: #2d3e50;
-            }
-        }
+        body { font-family: Arial, Helvetica, sans-serif; background: #f3f6fb; margin: 0; color: #243447; }
+        .container { max-width: 1400px; margin: 24px auto; padding: 0 16px 32px 16px; }
+        .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+        h1 { margin: 0; font-size: 1.6rem; }
+        .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+        .card { background: #fff; border: 1px solid #d9e1eb; border-radius: 10px; padding: 12px; }
+        .card .t { color: #5b6b7d; font-size: .9rem; }
+        .card .n { font-size: 1.5rem; font-weight: bold; margin-top: 4px; }
+        form.filters { background: #fff; border: 1px solid #d9e1eb; border-radius: 10px; padding: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-bottom: 14px; }
+        input, select, button { border: 1px solid #c8d4e3; border-radius: 6px; padding: 8px; font-size: .95rem; }
+        button { background: #0f4c81; color: #fff; border: none; cursor: pointer; }
+        button:hover { background: #123a5c; }
+        .table-wrap { overflow: auto; background: #fff; border: 1px solid #d9e1eb; border-radius: 10px; margin-bottom: 18px; }
+        table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+        th, td { border-bottom: 1px solid #e5ecf3; padding: 8px; text-align: left; vertical-align: top; }
+        th { position: sticky; top: 0; background: #eef4fb; }
+        .kanban { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: 8px; overflow: auto; margin-bottom: 18px; }
+        .col { background: #fff; border: 1px solid #d9e1eb; border-radius: 10px; min-height: 220px; padding: 8px; }
+        .col h3 { margin: 4px 0 10px 0; font-size: 1rem; }
+        .item { background: #f8fbff; border: 1px solid #d8e6f5; border-radius: 8px; margin-bottom: 8px; padding: 8px; cursor: grab; }
+        .item .nm { font-weight: bold; font-size: .92rem; }
+        .item .sub { font-size: .8rem; color: #5b6b7d; }
+        .report { background: #fff; border: 1px solid #d9e1eb; border-radius: 10px; padding: 10px; }
+        .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .78rem; background: #eef4fb; color: #0f4c81; }
+        .danger { color: #b00020; font-weight: bold; }
+        @media (max-width: 900px) { .kanban { grid-template-columns: repeat(1, minmax(210px, 1fr)); } }
     </style>
 </head>
 <body>
 <div class="container">
-    <h1>CRM de Leads - Empresas Deduplicadas</h1>
-    <form class="search-panel" method="get" action="">
-        <input type="text" name="busca" placeholder="Buscar em qualquer campo..." value="<?php echo isset($_GET['busca']) ? htmlspecialchars($_GET['busca']) : '' ?>">
-        <button type="submit">Buscar</button>
-        <?php if (isset($_GET['busca']) && $_GET['busca'] !== ''): ?>
-            <a href="crm_empresas.php" style="margin-left:10px;color:#2d3e50;text-decoration:underline;font-size:0.95rem;">Limpar</a>
-        <?php endif; ?>
-    </form>
-    <button id="btnIncluir" style="margin:10px 0 24px 0;padding:8px 18px;background:#43a047;color:#fff;border:none;border-radius:5px;font-size:1rem;cursor:pointer;">Incluir Cadastro</button>
-    <form id="formCadastro" method="post" style="display:none;background:#f7f9fa;padding:18px 16px;border-radius:8px;margin-bottom:24px;">
-        <div style="display:flex;flex-wrap:wrap;gap:12px;">
-            <input type="text" name="place_id" placeholder="place_id" required style="flex:1;min-width:180px;">
-            <input type="text" name="nome" placeholder="nome" required style="flex:2;min-width:180px;">
-            <input type="text" name="endereco" placeholder="endereco" required style="flex:2;min-width:180px;">
-            <input type="text" name="telefone" placeholder="telefone" style="flex:1;min-width:120px;">
-            <input type="text" name="telefone_internacional" placeholder="telefone_internacional" style="flex:1;min-width:120px;">
-            <input type="text" name="website" placeholder="website" style="flex:2;min-width:180px;">
-            <input type="text" name="rating" placeholder="rating" style="flex:1;min-width:80px;">
-            <input type="text" name="total_avaliacoes" placeholder="total_avaliacoes" style="flex:1;min-width:80px;">
-            <input type="text" name="status_negocio" placeholder="status_negocio" style="flex:1;min-width:120px;">
-            <input type="text" name="tipo_principal" placeholder="tipo_principal" style="flex:1;min-width:120px;">
-            <input type="text" name="tipo_principal_descricao" placeholder="tipo_principal_descricao" style="flex:2;min-width:180px;">
-            <input type="text" name="tipos" placeholder="tipos" style="flex:2;min-width:180px;">
-            <input type="text" name="google_maps_url" placeholder="google_maps_url" style="flex:2;min-width:180px;">
-            <input type="text" name="latitude" placeholder="latitude" style="flex:1;min-width:80px;">
-            <input type="text" name="longitude" placeholder="longitude" style="flex:1;min-width:80px;">
-        </div>
-        <button type="submit" style="margin-top:18px;padding:8px 28px;background:#2d3e50;color:#fff;border:none;border-radius:5px;font-size:1rem;cursor:pointer;">Salvar</button>
-        <div id="msgCadastro" style="margin-top:10px;font-weight:bold;"></div>
-    </form>
-    <script>
-    document.getElementById('btnIncluir').onclick = function(){
-        var f = document.getElementById('formCadastro');
-        f.style.display = (f.style.display===''||f.style.display==='none') ? 'block' : 'none';
-        document.getElementById('msgCadastro').textContent = '';
-        return false;
-    };
-    </script>
-    <?php
-    error_reporting(E_ALL);
-    ini_set('display_errors', 1);
-    $servername = "localhost";
-    $username = "root";
-    $password = "";
-    $dbname = "crm_empresas";
-    $conn = new mysqli($servername, $username, $password, $dbname);
-    if ($conn->connect_error) {
-        die("<div style='color:red'>Conexão falhou: " . $conn->connect_error . "</div>");
-    }
-    $sql = "SELECT * FROM empresas_deduplicadas";
-    $busca = isset($_GET['busca']) ? trim($_GET['busca']) : '';
-    if ($busca !== '') {
-        $sql = "SHOW COLUMNS FROM empresas_deduplicadas";
-        $res = $conn->query($sql);
-        $campos = [];
-        while($col = $res->fetch_assoc()) {
-            $campos[] = $col['Field'];
-        }
-        $like = [];
-        foreach ($campos as $campo) {
-            $like[] = "`$campo` LIKE '%" . $conn->real_escape_string($busca) . "%'";
-        }
-        $sql = "SELECT * FROM empresas_deduplicadas WHERE " . implode(' OR ', $like);
-    } else {
-        $sql = "SELECT * FROM empresas_deduplicadas";
-    }
-    $result = $conn->query($sql);
-    if (!$result) {
-        die("<div style='color:red'>Erro na consulta: " . $conn->error . "</div>");
-    }
-    echo "<div style='color:blue; margin-bottom:10px;'>Registros encontrados: " . $result->num_rows . "</div>";
-    if ($result->num_rows > 0) {
-        echo "<div class='scroll-table'><table><thead><tr>";
-        $fields = $result->fetch_fields();
-        $fieldNames = array_map(function($f){return $f->name;}, $fields);
-        $idxMaps = array_search('google_maps_url', $fieldNames);
-        $idxLat = array_search('latitude', $fieldNames);
-        $idxLng = array_search('longitude', $fieldNames);
-        foreach ($fields as $field) {
-            echo "<th>" . htmlspecialchars($field->name) . "</th>";
-        }
-        echo "<th>Ações</th>";
-        echo "</tr></thead><tbody>";
-        $result->data_seek(0);
-        while($row = $result->fetch_assoc()) {
-            $rowId = isset($row['place_id']) ? htmlspecialchars($row['place_id']) : '';
-            echo "<tr id='row_$rowId'>";
-            $colIndex = 0;
-            $lat = isset($row['latitude']) ? $row['latitude'] : '';
-            $lng = isset($row['longitude']) ? $row['longitude'] : '';
-            foreach ($row as $cellKey => $cell) {
-                if ($colIndex == 1) { // Apenas Nome
-                    $lead_id = isset($row['place_id']) ? urlencode($row['place_id']) : '';
-                    $lead_nome = urlencode($cell);
-                    echo "<td><a href='controle_lead.php?id=$lead_id&nome=$lead_nome' target='_blank' style='color:#1565c0;text-decoration:underline;font-weight:bold;'>" . htmlspecialchars($cell) . "</a></td>";
-                } elseif ($colIndex == 3 || $colIndex == 4) { // Telefones
-                    $tel = preg_replace('/[^0-9]/', '', $cell);
-                    if(strlen($tel) >= 10) {
-                        echo "<td><a href='https://wa.me/$tel' target='_blank' style='color:#25d366;font-weight:bold;text-decoration:none;'>" . htmlspecialchars($cell) . " <img src='https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg' alt='WhatsApp' style='height:18px;vertical-align:middle;'></a></td>";
-                    } else {
-                        echo "<td>" . htmlspecialchars($cell) . "</td>";
-                    }
-                } elseif ($colIndex == $idxMaps) { // google_maps_url
-                    if (!empty($cell)) {
-                        echo "<td><a href='".htmlspecialchars($cell)."' target='_blank' style='color:#1565c0;text-decoration:underline;font-weight:bold;'>Ver no Google Maps</a></td>";
-                    } elseif (!empty($lat) && !empty($lng)) {
-                        $mapUrl = "https://www.google.com/maps/search/?api=1&query=$lat,$lng";
-                        echo "<td><a href='$mapUrl' target='_blank' style='color:#1565c0;text-decoration:underline;font-weight:bold;'>Ver no Google Maps</a></td>";
-                    } else {
-                        echo "<td></td>";
-                    }
-                } elseif ($colIndex == $idxLat) { // latitude
-                    echo "<td>".htmlspecialchars($cell)."</td>";
-                } elseif ($colIndex == $idxLng) { // longitude
-                    if (!empty($lat) && !empty($lng)) {
-                        $mapUrl = "https://www.google.com/maps/search/?api=1&query=$lat,$lng";
-                        echo "<td><a href='$mapUrl' target='_blank' title='Ver localização no mapa'><img src='https://maps.gstatic.com/tactile/basepage/pegman_sherlock.png' alt='Mapa' style='height:18px;vertical-align:middle;margin-right:4px;'>".htmlspecialchars($cell)."</a></td>";
-                    } else {
-                        echo "<td>".htmlspecialchars($cell)."</td>";
-                    }
-                } else {
-                    echo "<td>" . htmlspecialchars($cell) . "</td>";
-                }
-                $colIndex++;
-            }
-            // Botões de ação
-            echo "<td>"
-                ."<button onclick=\"editarRegistro('$rowId')\" style='background:#1976d2;color:#fff;border:none;padding:4px 10px;border-radius:4px;margin-right:4px;cursor:pointer;'>Editar</button>"
-                ."<button onclick=\"excluirRegistro('$rowId')\" style='background:#b91c1c;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;'>Excluir</button>"
-                ."<button id='btnSalvar_$rowId' onclick=\"salvarRegistro('$rowId')\" style='display:none;background:#43a047;color:#fff;border:none;padding:4px 10px;border-radius:4px;margin-left:4px;cursor:pointer;'>Salvar</button>"
-                ."</td>";
-            echo "</tr>";
-        }
-        echo "</tbody></table></div>";
-    }
-    // FIM DO PHP ANTES DO SCRIPT
-?>
-<script>
-function editarRegistro(id) {
-    var row = document.getElementById('row_' + id);
-    if (!row) return;
-    var tds = row.querySelectorAll('td');
-    for (var i = 0; i < tds.length - 1; i++) {
-        var valor = tds[i].innerText;
-        tds[i].innerHTML = '<input type="text" value="' + valor.replace(/"/g,'&quot;') + '" style="width:98%;">';
-    }
-    document.getElementById('btnSalvar_' + id).style.display = '';
-}
+    <div class="head">
+        <h1>CRM de Leads</h1>
+        <div><a href="index.php" style="text-decoration:none;color:#0f4c81;">Voltar</a></div>
+    </div>
 
-function salvarRegistro(id) {
-    var row = document.getElementById('row_' + id);
-    if (!row) return;
-    var tds = row.querySelectorAll('td');
-    var dados = [];
-    for (var i = 0; i < tds.length - 1; i++) {
-        var input = tds[i].querySelector('input');
-        dados.push(input ? input.value : tds[i].innerText);
-    }
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', '', true);
-    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-    var campos = <?php echo json_encode($fieldNames); ?>;
-    var params = 'editar=1&place_id=' + encodeURIComponent(id);
-    for (var i = 0; i < campos.length; i++) {
-        params += '&' + encodeURIComponent(campos[i]) + '=' + encodeURIComponent(dados[i]);
-    }
-    xhr.onload = function() {
-        var msg = document.createElement('div');
-        msg.style.margin = '10px 0';
-        msg.style.fontWeight = 'bold';
-        if (xhr.status == 200 && xhr.responseText.indexOf('OK_EDIT') !== -1) {
-            msg.style.color = '#43a047';
-            msg.textContent = 'Registro editado com sucesso!';
-        } else {
-            msg.style.color = 'red';
-            msg.textContent = 'Erro ao editar registro.';
-        }
-        row.parentNode.insertBefore(msg, row.nextSibling);
-        setTimeout(function(){ msg.remove(); location.reload(); }, 1200);
-    };
-    xhr.send(params);
-}
+    <div class="cards">
+        <div class="card"><div class="t">Total de leads</div><div class="n"><?php echo $totalLeads; ?></div></div>
+        <div class="card"><div class="t">Follow-up hoje</div><div class="n"><?php echo $followupHoje; ?></div></div>
+        <div class="card"><div class="t">Follow-up atrasado</div><div class="n"><?php echo $followupAtrasado; ?></div></div>
+        <div class="card"><div class="t">Fechados</div><div class="n"><?php echo $totaisEtapa['Fechado']; ?></div></div>
+        <div class="card"><div class="t">Perdidos</div><div class="n"><?php echo $totaisEtapa['Perdido']; ?></div></div>
+    </div>
 
-function excluirRegistro(id) {
-    if (!confirm('Tem certeza que deseja excluir este registro?')) return;
-    var row = document.getElementById('row_' + id);
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', '', true);
-    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-    xhr.onload = function() {
-        var msg = document.createElement('div');
-        msg.style.margin = '10px 0';
-        msg.style.fontWeight = 'bold';
-        if (xhr.status == 200 && xhr.responseText.indexOf('OK_DEL') !== -1) {
-            msg.style.color = '#43a047';
-            msg.textContent = 'Registro excluído com sucesso!';
-        } else {
-            msg.style.color = 'red';
-            msg.textContent = 'Erro ao excluir registro.';
-        }
-        row.parentNode.insertBefore(msg, row.nextSibling);
-        setTimeout(function(){ msg.remove(); location.reload(); }, 1200);
-    };
-    xhr.send('excluir=1&place_id=' + encodeURIComponent(id));
-}
-</script>
-<script>
-function editarRegistro(id) {
-    var row = document.getElementById('row_' + id);
-    if (!row) return;
-    var tds = row.querySelectorAll('td');
-    for (var i = 0; i < tds.length - 1; i++) {
-        var valor = tds[i].innerText;
-        tds[i].innerHTML = '<input type="text" value="' + valor.replace(/"/g,'&quot;') + '" style="width:98%;">';
-    }
-    document.getElementById('btnSalvar_' + id).style.display = '';
-}
-function salvarRegistro(id) {
-    var row = document.getElementById('row_' + id);
-    if (!row) return;
-    var tds = row.querySelectorAll('td');
-    var dados = [];
-    for (var i = 0; i < tds.length - 1; i++) {
-        var input = tds[i].querySelector('input');
-        dados.push(input ? input.value : tds[i].innerText);
-    }
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', '', true);
-    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-    var campos = <?php echo json_encode($fieldNames); ?>;
-    var params = 'editar=1&place_id=' + encodeURIComponent(id);
-    for (var i = 0; i < campos.length; i++) {
-        params += '&' + encodeURIComponent(campos[i]) + '=' + encodeURIComponent(dados[i]);
-    }
-    xhr.onload = function() {
-        var msg = document.createElement('div');
-        msg.style.margin = '10px 0';
-        msg.style.fontWeight = 'bold';
-        if (xhr.status == 200 && xhr.responseText.indexOf('OK_EDIT') !== -1) {
-            msg.style.color = '#43a047';
-            msg.textContent = 'Registro editado com sucesso!';
-        } else {
-            msg.style.color = 'red';
-            msg.textContent = 'Erro ao editar registro.';
-        }
-        row.parentNode.insertBefore(msg, row.nextSibling);
-        setTimeout(function(){ msg.remove(); location.reload(); }, 1200);
-    };
-    xhr.send(params);
-}
-function excluirRegistro(id) {
-    if (!confirm('Tem certeza que deseja excluir este registro?')) return;
-    var row = document.getElementById('row_' + id);
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', '', true);
-    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
-    xhr.onload = function() {
-        var msg = document.createElement('div');
-        msg.style.margin = '10px 0';
-        msg.style.fontWeight = 'bold';
-        if (xhr.status == 200 && xhr.responseText.indexOf('OK_DEL') !== -1) {
-            msg.style.color = '#43a047';
-            msg.textContent = 'Registro excluído com sucesso!';
-        } else {
-            msg.style.color = 'red';
-            msg.textContent = 'Erro ao excluir registro.';
-        }
-        row.parentNode.insertBefore(msg, row.nextSibling);
-        setTimeout(function(){ msg.remove(); location.reload(); }, 1200);
-    };
-    xhr.send('excluir=1&place_id=' + encodeURIComponent(id));
-}
-</script>
-<?php
-// Atualizar registro
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['editar']) && isset($_POST['place_id'])) {
-    $set = [];
-    foreach ($fieldNames as $f) {
-        if ($f == 'place_id') continue;
-        $set[] = "$f = '" . $conn->real_escape_string($_POST[$f]) . "'";
-    }
-    $sql = "UPDATE empresas_deduplicadas SET ".implode(",",$set)." WHERE place_id = '".$conn->real_escape_string($_POST['place_id'])."'";
-    if ($conn->query($sql)) {
-        echo 'OK_EDIT';
-    } else {
-        echo 'ERRO_EDIT';
-    }
-    exit;
-}
-// Excluir registro
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['excluir']) && isset($_POST['place_id'])) {
-    $sql = "DELETE FROM empresas_deduplicadas WHERE place_id = '".$conn->real_escape_string($_POST['place_id'])."'";
-    if ($conn->query($sql)) {
-        echo 'OK_DEL';
-    } else {
-        echo 'ERRO_DEL';
-    }
-    exit;
-}
-?>
+    <form class="filters" method="get" action="">
+        <input type="text" name="busca" placeholder="Busca geral" value="<?php echo h($busca); ?>">
+        <select name="tipo">
+            <option value="">Tipo principal</option>
+            <?php foreach ($tipos as $t): ?>
+                <option value="<?php echo h($t); ?>" <?php echo $filtroTipo === $t ? 'selected' : ''; ?>><?php echo h($t); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <select name="status">
+            <option value="">Status negocio</option>
+            <?php foreach ($statuses as $s): ?>
+                <option value="<?php echo h($s); ?>" <?php echo $filtroStatus === $s ? 'selected' : ''; ?>><?php echo h($s); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <select name="etapa">
+            <option value="">Etapa</option>
+            <?php foreach ($etapasValidas as $e): ?>
+                <option value="<?php echo h($e); ?>" <?php echo $filtroEtapa === $e ? 'selected' : ''; ?>><?php echo h($e); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <select name="followup">
+            <option value="">Follow-up</option>
+            <option value="hoje" <?php echo $filtroFollowup === 'hoje' ? 'selected' : ''; ?>>Hoje</option>
+            <option value="atrasado" <?php echo $filtroFollowup === 'atrasado' ? 'selected' : ''; ?>>Atrasado</option>
+        </select>
+        <button type="submit">Filtrar</button>
+        <a href="crm_empresas.php" style="display:flex;align-items:center;justify-content:center;border:1px solid #c8d4e3;border-radius:6px;color:#243447;text-decoration:none;">Limpar</a>
+        <a href="?<?php echo h(http_build_query(array_merge($_GET, ['exportar' => '1']))); ?>" style="display:flex;align-items:center;justify-content:center;border:1px solid #c8d4e3;border-radius:6px;color:#243447;text-decoration:none;">Exportar CSV</a>
+    </form>
+
+    <div class="kanban" id="kanban">
+        <?php foreach ($kanban as $etapaNome => $cards): ?>
+            <div class="col" data-etapa="<?php echo h($etapaNome); ?>" ondragover="allowDrop(event)" ondrop="dropLead(event)">
+                <h3><?php echo h($etapaNome); ?> <span class="pill"><?php echo count($cards); ?></span></h3>
+                <?php foreach ($cards as $c): ?>
+                    <div class="item" draggable="true" ondragstart="dragLead(event)" data-id="<?php echo h($c['place_id']); ?>" data-nome="<?php echo h($c['nome']); ?>">
+                        <div class="nm"><?php echo h($c['nome']); ?></div>
+                        <div class="sub"><?php echo h($c['tipo_principal']); ?></div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endforeach; ?>
+    </div>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Nome</th><th>Telefone</th><th>Email</th><th>Etapa</th><th>Proximo contato</th><th>Tipo</th><th>Status</th><th>Acoes</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($rows as $r):
+                    $id = urlencode($r['place_id']);
+                    $nome = urlencode($r['nome']);
+                    $mensagem = rawurlencode('Ola ' . $r['nome'] . ', aqui e da equipe comercial.');
+                    $tel = preg_replace('/\D+/', '', (string)$r['telefone']);
+                    $wa = $tel !== '' ? ('https://wa.me/' . $tel . '?text=' . $mensagem) : '#';
+                ?>
+                <tr>
+                    <td><a href="controle_lead.php?id=<?php echo $id; ?>&nome=<?php echo $nome; ?>" target="_blank"><?php echo h($r['nome']); ?></a></td>
+                    <td><?php echo h($r['telefone']); ?></td>
+                    <td><?php echo h($r['email_lead']); ?></td>
+                    <td><?php echo h($r['etapa']); ?></td>
+                    <td><?php if (!empty($r['proximo_contato']) && strtotime($r['proximo_contato']) < time()) { echo '<span class="danger">' . h($r['proximo_contato']) . '</span>'; } else { echo h($r['proximo_contato']); } ?></td>
+                    <td><?php echo h($r['tipo_principal']); ?></td>
+                    <td><?php echo h($r['status_negocio']); ?></td>
+                    <td>
+                        <a href="<?php echo h($wa); ?>" target="_blank">WhatsApp</a>
+                        <form method="post" style="display:inline-block; margin-left:6px;">
+                            <input type="hidden" name="salvar_followup" value="1">
+                            <input type="hidden" name="lead_id" value="<?php echo h($r['place_id']); ?>">
+                            <input type="hidden" name="lead_nome" value="<?php echo h($r['nome']); ?>">
+                            <input type="datetime-local" name="proximo_contato" value="<?php echo !empty($r['proximo_contato']) ? h(date('Y-m-d\\TH:i', strtotime($r['proximo_contato']))) : ''; ?>">
+                            <button type="submit">Salvar</button>
+                        </form>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="report">
+        <strong>Relatorio de atividades (ultimos 7 dias com logs)</strong>
+        <table style="min-width:0; width:100%; margin-top:8px;">
+            <thead><tr><th>Data</th><th>Acoes registradas</th></tr></thead>
+            <tbody>
+            <?php if (count($relatorio) === 0): ?>
+                <tr><td colspan="2">Sem atividades registradas ainda.</td></tr>
+            <?php else: foreach ($relatorio as $r): ?>
+                <tr><td><?php echo h($r['dia']); ?></td><td><?php echo h($r['total']); ?></td></tr>
+            <?php endforeach; endif; ?>
+            </tbody>
+        </table>
+    </div>
 </div>
+
+<script>
+function allowDrop(ev) { ev.preventDefault(); }
+function dragLead(ev) {
+    ev.dataTransfer.setData('lead_id', ev.target.getAttribute('data-id'));
+    ev.dataTransfer.setData('lead_nome', ev.target.getAttribute('data-nome'));
+}
+function dropLead(ev) {
+    ev.preventDefault();
+    var leadId = ev.dataTransfer.getData('lead_id');
+    var leadNome = ev.dataTransfer.getData('lead_nome');
+    var col = ev.currentTarget;
+    var etapa = col.getAttribute('data-etapa');
+    var formData = new FormData();
+    formData.append('atualizar_etapa', '1');
+    formData.append('lead_id', leadId);
+    formData.append('lead_nome', leadNome);
+    formData.append('etapa', etapa);
+
+    fetch('crm_empresas.php', {
+        method: 'POST',
+        headers: {'X-Requested-With': 'XMLHttpRequest'},
+        body: formData
+    }).then(function(resp){
+        if (!resp.ok) throw new Error('Falha ao salvar etapa');
+        location.reload();
+    }).catch(function(){
+        alert('Nao foi possivel atualizar a etapa.');
+    });
+}
+</script>
 </body>
 </html>

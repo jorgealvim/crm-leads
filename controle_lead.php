@@ -4,6 +4,8 @@
 $id = isset($_GET['id']) ? htmlspecialchars($_GET['id']) : '';
 $nome = isset($_GET['nome']) ? htmlspecialchars($_GET['nome']) : '';
 $endereco_lead = '';
+$email_lead_salvo = '';
+$proximo_contato_salvo = '';
 
 // Buscar campanha salva para o lead
 $campanha_nome_salva = '';
@@ -32,6 +34,16 @@ if ($id !== '' && $nome !== '') {
             hora_log TIME,
             acao TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        $conn->query("CREATE TABLE IF NOT EXISTS leads_meta (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            lead_id VARCHAR(255) NOT NULL,
+            lead_nome VARCHAR(255) NOT NULL,
+            email_lead VARCHAR(255) NULL,
+            etapa VARCHAR(40) NOT NULL DEFAULT 'Novo',
+            proximo_contato DATETIME NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_lead_id (lead_id)
         )");
         // Buscar endereço do lead
         $sql_end = "SELECT endereco FROM empresas_deduplicadas WHERE place_id = ? OR nome = ? LIMIT 1";
@@ -66,7 +78,50 @@ if ($id !== '' && $nome !== '') {
             }
             $stmt2->close();
         }
+
+        $stmt_meta = $conn->prepare("SELECT email_lead, proximo_contato FROM leads_meta WHERE lead_id = ? LIMIT 1");
+        if ($stmt_meta) {
+            $stmt_meta->bind_param('s', $id);
+            $stmt_meta->execute();
+            $stmt_meta->bind_result($email_lead_salvo, $proximo_contato_salvo);
+            $stmt_meta->fetch();
+            $stmt_meta->close();
+        }
         $conn->close();
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['salvar_meta_lead'])) {
+    $emailLead = isset($_POST['email_lead']) ? trim($_POST['email_lead']) : '';
+    $proximoContato = isset($_POST['proximo_contato']) ? trim($_POST['proximo_contato']) : '';
+    $emailValido = $emailLead === '' || filter_var($emailLead, FILTER_VALIDATE_EMAIL);
+
+    if ($emailValido && $id !== '' && $nome !== '') {
+        $conn = new mysqli('localhost', 'root', '', 'crm_empresas');
+        if (!$conn->connect_error) {
+            $conn->set_charset('utf8mb4');
+            $conn->query("CREATE TABLE IF NOT EXISTS leads_meta (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                lead_id VARCHAR(255) NOT NULL,
+                lead_nome VARCHAR(255) NOT NULL,
+                email_lead VARCHAR(255) NULL,
+                etapa VARCHAR(40) NOT NULL DEFAULT 'Novo',
+                proximo_contato DATETIME NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_lead_id (lead_id)
+            )");
+
+            $proximoContatoDb = $proximoContato !== '' ? str_replace('T', ' ', $proximoContato) . ':00' : null;
+            $stmtMetaSave = $conn->prepare("INSERT INTO leads_meta (lead_id, lead_nome, email_lead, proximo_contato) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE lead_nome = VALUES(lead_nome), email_lead = VALUES(email_lead), proximo_contato = VALUES(proximo_contato)");
+            if ($stmtMetaSave) {
+                $stmtMetaSave->bind_param('ssss', $id, $nome, $emailLead, $proximoContatoDb);
+                $stmtMetaSave->execute();
+                $stmtMetaSave->close();
+                $email_lead_salvo = $emailLead;
+                $proximo_contato_salvo = $proximoContatoDb;
+            }
+            $conn->close();
+        }
     }
 }
 
@@ -228,7 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log_json'])) {
         <form method="post" style="margin-bottom:0;" autocomplete="off">
             <input type="hidden" name="enviar_email" value="1">
             <label for="email_destino">E-mail do Lead:</label>
-            <input type="email" name="email_destino" id="email_destino" maxlength="255" placeholder="Digite o e-mail do lead" style="width:90%;padding:8px 10px;margin-bottom:8px;border:1.5px solid #b0bec5;border-radius:5px;font-size:1rem;" required>
+            <input type="email" name="email_destino" id="email_destino" maxlength="255" placeholder="Digite o e-mail do lead" value="<?php echo htmlspecialchars($email_lead_salvo); ?>" style="width:90%;padding:8px 10px;margin-bottom:8px;border:1.5px solid #b0bec5;border-radius:5px;font-size:1rem;" required>
             <label for="assunto_email">Assunto:</label>
             <input type="text" name="assunto_email" id="assunto_email" maxlength="255" placeholder="Assunto do e-mail" style="width:90%;padding:8px 10px;margin-bottom:8px;border:1.5px solid #b0bec5;border-radius:5px;font-size:1rem;" required>
             <label for="mensagem_email">Mensagem:</label>
@@ -241,6 +296,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log_json'])) {
             $email_destino = isset($_POST['email_destino']) ? $_POST['email_destino'] : '';
             $assunto_email = isset($_POST['assunto_email']) ? $_POST['assunto_email'] : '';
             $mensagem_email = isset($_POST['mensagem_email']) ? $_POST['mensagem_email'] : '';
+            if ($email_destino !== '' && filter_var($email_destino, FILTER_VALIDATE_EMAIL)) {
+                $email_lead_salvo = $email_destino;
+            }
             $enviado = false;
             if (filter_var($email_destino, FILTER_VALIDATE_EMAIL)) {
                 // === CONFIGURE AQUI ===
@@ -301,10 +359,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log_json'])) {
             $conn->close();
         }
         ?>
+
+        <form method="post" style="margin-top:14px; border-top:1px solid #d4dbe5; padding-top:12px;" autocomplete="off">
+            <input type="hidden" name="salvar_meta_lead" value="1">
+            <label for="email_lead">E-mail padrão do lead:</label>
+            <input type="email" name="email_lead" id="email_lead" maxlength="255" placeholder="email@empresa.com" value="<?php echo htmlspecialchars($email_lead_salvo); ?>" style="width:90%;padding:8px 10px;margin-bottom:8px;border:1.5px solid #b0bec5;border-radius:5px;font-size:1rem;">
+            <label for="proximo_contato">Próximo follow-up:</label>
+            <input type="datetime-local" name="proximo_contato" id="proximo_contato" value="<?php echo $proximo_contato_salvo ? date('Y-m-d\\TH:i', strtotime($proximo_contato_salvo)) : ''; ?>" style="width:90%;padding:8px 10px;margin-bottom:8px;border:1.5px solid #b0bec5;border-radius:5px;font-size:1rem;">
+            <button type="submit" class="btn-campanha">Salvar dados do lead</button>
+        </form>
     </div>
     <form id="logForm" method="post">
         <div class="actions">
-            <a href="https://wa.me/?text=Olá%20<?php echo urlencode($nome); ?>" target="_blank" id="btn-whatsapp">Enviar WhatsApp</a>
+            <a href="https://wa.me/?text=<?php echo rawurlencode('Olá ' . $nome . ', tudo bem? Aqui é do CRM e estou entrando em contato sobre uma oportunidade.'); ?>" target="_blank" id="btn-whatsapp">Enviar WhatsApp</a>
             <button type="button" onclick="marcarAcao(this, 'Mensagem Enviada')">Mensagem Enviada</button>
             <button type="button" onclick="marcarAcao(this, 'Respondido')">Respondido</button>
             <button type="button" onclick="marcarAcao(this, 'Lead Quente')">Lead Quente</button>
